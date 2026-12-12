@@ -18,11 +18,23 @@ import VoiceStep from './workspace/VoiceStep.jsx';
 import ResultsStep from './workspace/ResultsStep.jsx';
 import {profiles} from './voiceProfiles.js';
 import {projects, newProject, projectWriter} from './recordingProjects.js';
-import {json, request, post, upload, asset} from './workspaceApi.js';
+import {json, post, upload, asset} from './workspaceApi.js';
 import {wavBytes, transcriptWords, captionsSrt, editedWords, renderEdit} from './audioEdit.js';
 import {emptyEdit, correctedWords, naturalPlan} from './naturalEdits.js';
+import snapshot from './snapshot.json';
 import './transcription.css';
 import './recording-workspace.css';
+
+// Use the same fixed conversations and files as the listening comparison.
+const demos = snapshot.items.map(item => ({...item, id: item.index}));
+
+async function exampleAudio(src) {
+  const response = await fetch(src);
+  if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/')) {
+    throw new Error('The example audio could not load. Try the example again.');
+  }
+  return response.blob();
+}
 
 const terminal = new Set(['ready', 'failed', 'cancelled', 'expired']);
 const clock = time => `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, '0')}`;
@@ -30,14 +42,14 @@ function download(blob, name) {const url = URL.createObjectURL(blob), link = doc
 
 export default function TranscriptionWorkspace({active = true}) {
   const [project, setProject] = useState(newProject), [library, setLibrary] = useState([]), [savedProfiles, setSavedProfiles] = useState([]);
-  const [health, setHealth] = useState(null), [demos, setDemos] = useState([]), [demo, setDemo] = useState('0');
-  const [loadingDemos, setLoadingDemos] = useState(true);
+  const [health, setHealth] = useState(null), [demo, setDemo] = useState(demos[0].id);
+  const [healthAttempt, setHealthAttempt] = useState(0);
   const [step, setStep] = useState('audio'), [source, setSource] = useMotionState('example');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState(''), [saveStatus, setSaveStatus] = useState('');
   const [voice, setVoice] = useState(0), [excerpt, setExcerpt] = useState({start: 0, end: 4}), [exportBusy, setExportBusy] = useState(false);
   const current = useRef(project), storage = useRef(null), operation = useRef(null), polling = useRef(null), workspace = useRef(null);
   if (!storage.current) storage.current = projectWriter();
-  const mounted = useRef(true), importing = useRef(false);
+  const importing = useRef(false);
   current.current = project;
   const job = project.job;
   const processing = busy || Boolean(job && !terminal.has(job.status));
@@ -59,24 +71,26 @@ export default function TranscriptionWorkspace({active = true}) {
       workspace.current?.querySelector(`[data-step="${nextStep}"]`)?.focus({preventScroll: true});
     });
   }
-  async function loadDemos() {
-    setLoadingDemos(true);
-    try {const items = await json('/demos'); if (mounted.current) setDemos(items);}
-    catch (e) {if (mounted.current) setError(e.message);}
-    finally {if (mounted.current) setLoadingDemos(false);}
-  }
-  function refreshHealth() {json('/health').then(setHealth).catch(e => setError(e.message));}
   function update(patch) {setProject(p => ({...p, ...(typeof patch === 'function' ? patch(p) : patch), updated: Date.now()}));}
   function persist(snapshot) {
     return storage.current.save(snapshot);
   }
   function refreshLibrary() {projects('list').then(items => setLibrary(items.sort((a, b) => b.updated - a.updated))).catch(e => setError(e.message));}
   useEffect(() => {
-    mounted.current = true;
     refreshLibrary(); profiles('list').then(setSavedProfiles).catch(e => setError(e.message));
-    loadDemos(); refreshHealth();
-    return () => {mounted.current = false; operation.current?.abort(); if (current.current.recording) persist(current.current).catch(() => {});};
+    return () => {operation.current?.abort(); if (current.current.recording) persist(current.current).catch(() => {});};
   }, []);
+  useEffect(() => {
+    if (!active || step !== 'voice') return;
+    const controller = new AbortController();
+    setHealth(null);
+    json('/health', {signal: controller.signal}).then(data => {
+      if (!controller.signal.aborted) setHealth(data);
+    }).catch(() => {
+      if (!controller.signal.aborted) setHealth({workspace: false});
+    });
+    return () => controller.abort();
+  }, [active, step, healthAttempt]);
   useEffect(() => {
     if (!project.recording) return;
     setSaveStatus('Saving on this device…');
@@ -143,11 +157,11 @@ export default function TranscriptionWorkspace({active = true}) {
     if (processing || microphone.isBusy()) return;
     setBusy(true); setError(''); setMessage('Loading example audio…');
     try {
-      const [recording, reference] = await Promise.all(['mixture', 'reference'].map(part => request(`/demos/${demo}/${part}`).then(r => r.blob())));
+      const item = demos.find(d => d.id === demo);
+      const [recording, reference] = await Promise.all([item.tracks.mixture, item.tracks.reference].map(track => exampleAudio(track.src)));
       if (current.current.recording) await persist(current.current);
-      const item = demos.find(d => d.id === Number(demo));
-      replaceProject({...newProject(), name: `Conversation ${item?.conversation || Number(demo) + 1}`, recording,
-        references: [{id: crypto.randomUUID(), blob: reference, label: `Voice ${item?.voice || 'A'}`}], video: false}, 'voice'); setMessage('Example loaded with a matching voice reference.');
+      replaceProject({...newProject(), name: `Conversation ${item.conversation}`, recording,
+        references: [{id: crypto.randomUUID(), blob: reference, label: `Voice ${item.voice}`}], video: false}, 'voice'); setMessage('Example loaded with a matching voice reference.');
     } catch (e) {setError(e.message);} finally {setBusy(false);}
   }
   async function send(kind, videoOptions) {
@@ -251,11 +265,11 @@ export default function TranscriptionWorkspace({active = true}) {
       {!processing && <WorkspaceFeedback message={message}/>}
       <div className="workspace-step-content" data-step={step} tabIndex={-1}>
         {step === 'audio' && <AudioStep project={project} mode={source} setMode={setSource} demos={demos} demo={demo} setDemo={setDemo}
-          loadingDemos={loadingDemos} onRetry={loadDemos} disabled={processing} microphone={microphone} onExample={example}
+          disabled={processing} microphone={microphone} onExample={example}
           onUpload={loadRecording} onContinue={() => goToStep('voice')}/>}
-        {step === 'voice' && <VoiceStep project={project} disabled={processing} serviceReady={health?.workspace} microphone={microphone}
+        {step === 'voice' && <VoiceStep project={project} disabled={processing} serviceReady={health && Boolean(health.workspace)} microphone={microphone}
           savedProfiles={savedProfiles} excerpt={excerpt} setExcerpt={setExcerpt} onDiscover={() => send('discover')} onReference={addReference}
-          onExcerpt={excerptReference} onRetry={refreshHealth} onBack={() => goToStep('audio')} onExtract={() => send('extract')}
+          onExcerpt={excerptReference} onRetry={() => setHealthAttempt(n => n + 1)} onBack={() => goToStep('audio')} onExtract={() => send('extract')}
           onRename={(id, label) => update(p => ({references: p.references.map(r => r.id === id ? {...r, label} : r)}))}
           onRemove={id => animateChange(() => update(p => ({references: p.references.filter(r => r.id !== id)})), '#transcribe')}
           onSave={ref => profiles('save', {id: ref.id, name: ref.label, audio: ref.blob}).then(() => profiles('list')).then(setSavedProfiles).then(() => setMessage('Reference saved on this device.')).catch(e => setError(e.message))}/>}

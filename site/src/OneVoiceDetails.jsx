@@ -39,9 +39,12 @@ export default function OneVoiceDetails({active: pageActive = true}) {
     setError('');
     audio.play().catch(() => setError('Audio could not play. Press Play to try again.'));
   }
-  function chooseTrack(next) {
-    if (next === track) return;
-    pending.current = { time: player.current.currentTime || 0, play: !player.current.paused };
+  function chooseTrack(next, startPlaying = false) {
+    if (next === track) {
+      if (startPlaying) play(player.current);
+      return;
+    }
+    pending.current = { time: player.current.currentTime || 0, play: startPlaying || !player.current.paused };
     player.current.pause();
     reference.current.pause();
     setTrack(next); setError('');
@@ -105,7 +108,7 @@ export default function OneVoiceDetails({active: pageActive = true}) {
         {['mixture', 'estimate'].map(name => <button key={name} className={`ov-wave ov-wave--${name}`} aria-pressed={track === name} onClick={() => chooseTrack(name)}>
           <span><strong>{labels[name]}</strong><small>{name === 'mixture' ? 'Original overlapping speech' : `Model output · voice ${item.voice}`}</small></span>
           <Waveform peaks={item.tracks[name].peaks} progress={track === name ? time / duration : 0} />
-          <span className="ov-wave-choice">{track === name ? 'Selected' : 'Listen to this track'} <span aria-hidden="true">↗</span></span>
+          <span className="ov-wave-choice">{track === name ? 'Selected' : 'Select this track'} <span aria-hidden="true">↗</span></span>
         </button>)}
       </div>
       <div className="ov-player">
@@ -119,7 +122,7 @@ export default function OneVoiceDetails({active: pageActive = true}) {
       <Text className="ov-listening-note">Switch tracks while playing to compare the same moment. Playback levels are matched; no extra denoising is applied.</Text>
       <Disclosure className="ov-details" label="Hear the original solo voice">
         <Text>This is the chosen speaker’s original recording before the two voices were mixed. Compare it with the model’s extraction to hear what was preserved or lost. The model never receives this clean answer during extraction.</Text>
-        <button aria-pressed={track === 'target'} onClick={() => chooseTrack('target')}>Play original solo voice</button>
+        <button aria-pressed={track === 'target'} onClick={() => chooseTrack('target', true)}>Play original solo voice</button>
         <a href={item.tracks.estimate.raw} download>Download raw model output ↗</a>
         <Text>This example: {item.improvement.toFixed(2)} dB SI-SDR improvement over the mixture. Higher means better separation against the clean target; it is not a listening-quality rating.</Text>
       </Disclosure>
