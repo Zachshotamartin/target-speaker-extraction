@@ -1,9 +1,8 @@
-import {useEffect} from 'react';
-import {useMotionState} from './motion.js';
+import {useLayoutEffect, useState} from 'react';
 
-export function useAudioUrl(blob, scope = '#transcribe') {
-  const [url, setUrl] = useMotionState(null, scope);
-  useEffect(() => {
+export function useAudioUrl(blob) {
+  const [url, setUrl] = useState(null);
+  useLayoutEffect(() => {
     if (!blob) {setUrl(null); return;}
     const value = URL.createObjectURL(blob);
     setUrl(value);

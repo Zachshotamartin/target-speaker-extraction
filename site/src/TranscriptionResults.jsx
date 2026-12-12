@@ -21,7 +21,7 @@ const clock = time => `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).
 
 
 
-export default function TranscriptionResults({result, jobId, referenceName, inputsChanged, active, onDelete, onNotice, onError, audioFiles, savedEdit, onEdit, onRenderVideo, videoBusy, notice}) {
+export default function TranscriptionResults({result, jobId, referenceName, inputsChanged, active, onDelete, onNotice, onError, audioFiles, savedEdit, onEdit, onRenderVideo, videoBusy, notice, saveStatus}) {
   const [view, setView] = useMotionState('selected');
   const players = useRef({});
   const playing = useRef(null);
@@ -73,7 +73,7 @@ export default function TranscriptionResults({result, jobId, referenceName, inpu
     };
   }
 
-  return <SplitLayout className="result-workbench" sidebar={<ResultNavigation value={view} onChange={setView} name={referenceName} duration={clock(result.duration)} words={selectedWords.length}><ResultDetails result={result} notice={notice}/><span className="result-save-note">{audioFiles ? 'Saved on this device' : 'Temporary result · 15 minutes'}</span></ResultNavigation>}>
+  return <SplitLayout className="result-workbench" sidebar={<ResultNavigation value={view} onChange={setView} name={referenceName} duration={clock(result.duration)} words={selectedWords.length}><ResultDetails result={result} notice={notice}/><span className="result-save-note">{audioFiles ? saveStatus : 'Temporary result · 15 minutes'}</span></ResultNavigation>}>
     {inputsChanged && <p className="result-changed" role="status">Inputs changed. Transcribe again to update this result.</p>}
     <div id="result-compare" role="tabpanel" aria-labelledby="result-tab-compare" hidden={view !== 'compare'} tabIndex={0} className="result-content comparison-view">
       <ComparisonView result={result} rows={rows} audioProps={audioProps} playFrom={playFrom} copy={copy}

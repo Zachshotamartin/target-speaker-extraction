@@ -1,9 +1,9 @@
 import AudioPlayer from './ui/AudioPlayer.jsx';
 import Heading from './ui/Heading.jsx';
-import React, {useEffect, useMemo, useReducer, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {TRANSCRIPTION_API as API} from './transcriptionApi.js';
-import {animateChange} from './motion.js';
-import {captionsSrt, editedDuration, editedToSource, editedWords,
+import {useAudioUrl} from './useAudioUrl.js';
+import {captionsSrt, decodeTrack, editedDuration, editedToSource, editedWords,
   renderEdit, sourceToEdited, transcriptWords, wavBytes} from './audioEdit.js';
 import './transcript-editor.css';
 import {emptyEdit, historyStep, naturalPlan, correctedWords} from './naturalEdits.js';
@@ -11,28 +11,17 @@ import NaturalEditorTools from './NaturalEditorTools.jsx';
 
 const clock = time => `${Math.floor(time / 60)}:${(time % 60).toFixed(1).padStart(4, '0')}`;
 const tracks = [['edited', 'Edited voice'], ['isolated', 'Unedited voice'], ['original', 'Original recording']];
-function useBlobUrl(blob) {
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    if (!blob) {setUrl(''); return;}
-    const next = URL.createObjectURL(blob); setUrl(next);
-    return () => URL.revokeObjectURL(next);
-  }, [blob]);
-  return url;
-}
 
 export default function TranscriptEditor({result, jobId, active, audioFiles, savedEdit, onEdit, onRenderVideo, videoBusy}) {
   const rawWords = useMemo(() => transcriptWords(result), [result]);
-  const [history, dispatch] = useReducer(historyStep, {past: [], present: {...emptyEdit, ...savedEdit}, future: []});
+  const [history, setHistory] = useState(() => ({past: [], present: {...emptyEdit, ...savedEdit}, future: []}));
   const edit = history.present;
   const words = useMemo(() => correctedWords(rawWords, edit), [rawWords, edit]);
-  useEffect(() => {onEdit?.(edit);}, [edit]);
   const [audio, setAudio] = useState(null), [error, setError] = useState(''), [attempt, retry] = useState(0);
   const [track, setTrack] = useState('edited');
   const [selection, setSelection] = useState(null), [awaitingEnd, setAwaitingEnd] = useState(false);
   const [time, setTime] = useState(0), [message, setMessage] = useState('');
-  const [editPending, setEditPending] = useState(false);
-  const player = useRef(null), sourceTime = useRef(0), stopAt = useRef(null), editing = useRef(false);
+  const player = useRef(null), sourceTime = useRef(0), stopAt = useRef(null);
   const pendingSeek = useRef(null), pendingPreview = useRef(null), frame = useRef(0);
   const clips = useMemo(() => naturalPlan(rawWords, edit, result.duration), [rawWords, edit.removed, edit.customCuts, edit.padding, result.duration]);
   const kept = useMemo(() => editedWords(words, edit.removed, clips), [words, edit.removed, clips]);
@@ -44,8 +33,8 @@ export default function TranscriptEditor({result, jobId, active, audioFiles, sav
   }, [audio, clips]);
   const subtitles = useMemo(() => new Blob([captionsSrt(kept)], {type: 'application/x-subrip'}), [kept]);
   const text = useMemo(() => new Blob([kept.map(word => word.text).join(' ') + '\n'], {type: 'text/plain'}), [kept]);
-  const originalUrl = useBlobUrl(audio?.original), isolatedUrl = useBlobUrl(audio?.isolated);
-  const editedUrl = useBlobUrl(output), srtUrl = useBlobUrl(subtitles), textUrl = useBlobUrl(text);
+  const originalUrl = useAudioUrl(audio?.original), isolatedUrl = useAudioUrl(audio?.isolated);
+  const editedUrl = useAudioUrl(output), srtUrl = useAudioUrl(subtitles), textUrl = useAudioUrl(text);
   const url = {original: originalUrl, isolated: isolatedUrl, edited: editedUrl}[track];
   const bounds = selection ? [Math.min(...selection), Math.max(...selection)] : null;
   const selectedIds = bounds ? words.map((_, index) => index).slice(bounds[0], bounds[1] + 1) : [];
@@ -63,11 +52,8 @@ export default function TranscriptEditor({result, jobId, active, audioFiles, sav
           if (!response.headers.get('content-type')?.startsWith('audio/')) throw new Error('The service did not return an audio file.');
           return response.blob();
         }));
-        const context = new OfflineAudioContext(1, 1, result.sample_rate || 16000);
-        const buffer = await context.decodeAudioData(await files[1].arrayBuffer());
-        if (Math.abs(buffer.duration - result.duration) > 0.05) throw new Error('Audio and transcript durations do not match. Transcribe again before editing.');
-        if (!controller.signal.aborted) setAudio({original: files[0], isolated: files[1], sampleRate: buffer.sampleRate,
-          channels: Array.from({length: buffer.numberOfChannels}, (_, index) => buffer.getChannelData(index))});
+        const decoded = await decodeTrack(files[1], result);
+        if (!controller.signal.aborted) setAudio({original: files[0], isolated: files[1], ...decoded});
       } catch (failure) { if (!controller.signal.aborted) setError(failure.message || 'This browser could not decode the audio.'); }
     }
     load();
@@ -76,7 +62,6 @@ export default function TranscriptEditor({result, jobId, active, audioFiles, sav
 
   useEffect(() => { if (!active) {player.current?.pause(); stopAt.current = null; pendingPreview.current = null; cancelAnimationFrame(frame.current);} }, [active]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  useEffect(() => {editing.current = false;}, [history]);
 
   function readPosition() {
     if (pendingSeek.current !== null) return;
@@ -122,13 +107,18 @@ export default function TranscriptEditor({result, jobId, active, audioFiles, sav
     } else {stopAt.current = end; seek(start, true);}
   }
   function changeEdits(action, notice) {
-    if (editing.current || historyStep(history, action.type === 'set' ? {value: {removed: action.removed}} : action) === history) return;
-    editing.current = true;
-    setEditPending(true);
-    player.current?.pause(); stopAt.current = null; pendingPreview.current = null; sourceTime.current = 0; setTime(0);
-    pendingSeek.current = 0;
-    // Guard immediately; commit history and its derived export artifacts together.
-    animateChange(() => {dispatch(action.type === 'set' ? {value: {removed: action.removed}} : action); setTrack('edited'); setAwaitingEnd(false); editing.current = false; setEditPending(false); setMessage(notice);}, '.transcript-editor');
+    const next = historyStep(history, action);
+    if (next === history) return;
+    const {removed, customCuts, padding} = next.present;
+    if (removed !== edit.removed || customCuts !== edit.customCuts || padding !== edit.padding) {
+      player.current?.pause();
+      stopAt.current = null; pendingPreview.current = null; pendingSeek.current = 0;
+      sourceTime.current = 0; setTime(0); setTrack('edited');
+    }
+    setHistory(next);
+    onEdit?.(next.present);
+    setAwaitingEnd(false);
+    setMessage(notice);
   }
   function apply(operation) {
     if (!bounds) return;
@@ -142,9 +132,8 @@ export default function TranscriptEditor({result, jobId, active, audioFiles, sav
       return;
     }
     const next = operation === 'keep' ? words.map((_, index) => index).filter(index => !selected.has(index))
-      : operation === 'restore' ? edit.removed.filter(index => !selected.has(index))
-      : [...edit.removed, ...selectedIds];
-    changeEdits({type: 'set', removed: next}, operation === 'keep' ? 'Only this passage remains. Listen to your edit below.' : operation === 'restore' ? 'Words restored. Listen to your edit below.' : 'Passage removed. Listen below, or select another passage.');
+      : [...new Set([...edit.removed, ...selectedIds])];
+    changeEdits({value: {removed: next}}, operation === 'keep' ? 'Only this passage remains. Listen to your edit below.' : 'Passage removed. Listen below, or select another passage.');
   }
   function keyboard(event) {
     if (/INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return;
@@ -181,7 +170,7 @@ export default function TranscriptEditor({result, jobId, active, audioFiles, sav
         <div className="editor-selection" aria-label="Passage selection">
           <p aria-live="polite">{bounds ? <><strong>{selectedIds.length} {selectedIds.length === 1 ? 'word' : 'words'} selected</strong><span> · {clock(words[bounds[0]].start)}–{clock(words[bounds[1]].end)}</span>{awaitingEnd && <span className="editor-selection-hint">Click another word to extend, or edit this word below.</span>}</> : 'Choose a passage above to get started.'}</p>
           <div className="editor-selection-actions">
-            <button type="button" disabled={editPending || !bounds || !audio} onClick={playSelection}>{player.current && !player.current.paused && stopAt.current !== null ? 'Stop preview' : 'Play selection'}</button>
+            <button type="button" disabled={!bounds || !audio} onClick={playSelection}>{player.current && !player.current.paused && stopAt.current !== null ? 'Stop preview' : 'Play selection'}</button>
             <button type="button" className="editor-text-button" disabled={!bounds} onClick={() => {setSelection(null); setAwaitingEnd(false);}}>Clear selection</button>
           </div>
         </div>
@@ -190,14 +179,14 @@ export default function TranscriptEditor({result, jobId, active, audioFiles, sav
         <h3 className="editor-tools-title">Selection tools</h3>
 
         <div className="editor-edit-actions">
-          <div><button type="button" disabled={editPending || !bounds || selectedIds.every(index => removed.has(index))} onClick={() => apply('remove')}>Remove selected</button></div>
-          <div><button type="button" disabled={editPending || !bounds} onClick={() => apply('keep')}>Keep only selected</button></div>
+          <div><button type="button" disabled={!bounds || selectedIds.every(index => removed.has(index))} onClick={() => apply('remove')}>Remove selected</button></div>
+          <div><button type="button" disabled={!bounds} onClick={() => apply('keep')}>Keep only selected</button></div>
         </div>
         <div className="editor-history" aria-label="Edit history">
-          <button type="button" disabled={editPending || !history.past.length} onClick={() => changeEdits({type: 'undo'}, 'Edit undone.')}>Undo</button>
-          <button type="button" disabled={editPending || !history.future.length} onClick={() => changeEdits({type: 'redo'}, 'Edit redone.')}>Redo</button>
-          <button type="button" className="editor-text-button" disabled={editPending || (!edit.removed.length && !edit.customCuts.length && !Object.keys(edit.corrections).length && !Object.keys(edit.decisions).length)} onClick={() => changeEdits({type: 'reset'}, 'All edits reset. You can undo this reset.')}>Reset edits</button>
-          {bounds && selectedIds.some(index => removed.has(index)) && <button type="button" disabled={editPending} onClick={() => apply('restore')}>Restore selected</button>}
+          <button type="button" disabled={!history.past.length} onClick={() => changeEdits({type: 'undo'}, 'Edit undone.')}>Undo</button>
+          <button type="button" disabled={!history.future.length} onClick={() => changeEdits({type: 'redo'}, 'Edit redone.')}>Redo</button>
+          <button type="button" className="editor-text-button" disabled={edit.padding === emptyEdit.padding && !edit.removed.length && !edit.customCuts.length && !Object.keys(edit.corrections).length && !Object.keys(edit.decisions).length} onClick={() => changeEdits({type: 'reset'}, 'All edits reset. You can undo this reset.')}>Reset edits</button>
+          {bounds && selectedIds.some(index => removed.has(index)) && <button type="button" onClick={() => apply('restore')}>Restore selected</button>}
         </div>
         <NaturalEditorTools words={words} edit={edit} bounds={bounds} audio={audio} duration={result.duration}
           change={(value, notice) => changeEdits({value}, notice)} preview={(start, end) => {
@@ -212,7 +201,7 @@ export default function TranscriptEditor({result, jobId, active, audioFiles, sav
 
         <p className="editor-duration"><strong>{clock(editedDuration(clips))}</strong> edited <span>· {clock(result.duration)} original</span></p>
         <div className="editor-listening">
-          <label htmlFor="editor-track">Preview track<select id="editor-track" value={track} onChange={event => changeTrack(event.target.value)} disabled={!audio || editPending}>
+          <label htmlFor="editor-track">Preview track<select id="editor-track" value={track} onChange={event => changeTrack(event.target.value)} disabled={!audio}>
             {tracks.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
           <AudioPlayer ref={player} src={url || undefined} label="Editor audio"

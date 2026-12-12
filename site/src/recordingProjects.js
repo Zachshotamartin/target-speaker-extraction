@@ -25,9 +25,22 @@ export const newProject = () => ({id: crypto.randomUUID(), name: 'Untitled recor
 export function projectWriter() {
   let queue = Promise.resolve();
   const deleted = new Set();
+  const pending = new Map();
   const enqueue = operation => (queue = queue.catch(() => {}).then(operation));
   return {
-    save: snapshot => enqueue(() => deleted.has(snapshot.id) ? undefined : projects('save', snapshot)),
+    save(snapshot) {
+      // While a transaction is running, only its successor's latest revision needs writing.
+      const {id} = snapshot;
+      const queued = pending.get(id);
+      if (queued) {queued.snapshot = snapshot; return queued.promise;}
+      const entry = {snapshot};
+      entry.promise = enqueue(() => {
+        pending.delete(id);
+        if (!deleted.has(id)) return projects('save', entry.snapshot);
+      });
+      pending.set(id, entry);
+      return entry.promise;
+    },
     delete: id => {deleted.add(id); return enqueue(async () => {
       try {return await projects('delete', id);} catch (error) {deleted.delete(id); throw error;}
     });},

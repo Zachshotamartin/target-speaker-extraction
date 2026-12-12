@@ -15,7 +15,7 @@ export default function ProjectLibrary({project, library, saveStatus, disabled, 
   }
   return <Popover ref={menu} label={`Saved projects (${library.length})`} className="project-library">
     <Stack>
-      {project.recording && <Field label="Current project name"><input value={project.name} maxLength={100} onChange={e => onRename(e.target.value)}/></Field>}
+      {project.recording && <Field label="Current project name"><input value={project.name} maxLength={100} disabled={disabled} onChange={e => onRename(e.target.value)}/></Field>}
       <Text size="small">{saveStatus || 'Projects are saved in this browser. Download important work before clearing browser storage.'}</Text>
       {library.length ? <ul>{library.map(item => <li key={item.id}>
         <Inline><Button disabled={disabled} onClick={() => open(item.id)}>{item.name}</Button><Text as="span" size="small">{item.tracks} tracks</Text></Inline>

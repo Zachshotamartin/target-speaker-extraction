@@ -13,8 +13,8 @@ export default function OneVoiceUpload({active = true}) {
   const [model, setModel] = useUploadState(null), [notice, setNotice] = useUploadState('Checking upload availability…');
   const [files, setFiles] = useUploadState({}), [busy, setBusy] = useUploadState(false), [output, setOutput] = useUploadState('');
   const request = useRef(null), resultUrl = useRef('');
-  const mixtureUrl = useAudioUrl(files.mixture, '.ov-upload');
-  const referenceUrl = useAudioUrl(files.reference, '.ov-upload');
+  const mixtureUrl = useAudioUrl(files.mixture);
+  const referenceUrl = useAudioUrl(files.reference);
   const microphone = useAudioRecorder({active, scope: '.ov-upload',
     onStart: () => setNotice(''), onError: setNotice,
     onComplete: (target, blob) => change(target, new File([blob], `${target}-recording.wav`, {type: 'audio/wav'})),

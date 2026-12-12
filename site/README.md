@@ -18,35 +18,35 @@ All four audio inputs support microphone recording and browser-side WAV conversi
 
 ## Transcript audio editor
 
-After a transcription finishes, choose **Edit audio** in Results. Follow the three
-visible steps: select words, make your edit, then listen and download. Click the
+After a transcription finishes, choose **Edit audio** in Results. Click the
 first and last word of a passage (once for a single word), and use **Play selection**
 to audition it. Remove a passage, keep only that passage, restore removed words,
 or undo/redo edits. Selection playback uses the unedited voice so removed passages
-can also be checked before restoring them. Applying an edit switches playback
-back to Edited voice; downloads always export the edit, even while previewing another track.
-Shift-click and Shift-arrow keys extend a selection; Cmd/Ctrl-Z undoes an edit and
+can also be checked before restoring them. Changing a cut switches playback
+back to Edited voice. Text and speaker corrections preserve playback position.
+Downloads use the edit even while previewing another track.
+Shift-click and Shift-arrow keys extend a selection. Cmd/Ctrl-Z undoes an edit and
 Cmd/Ctrl-Shift-Z redoes it. Reset edits is itself undoable.
 
 The player switches between the original recording, the full isolated voice, and
 the edited voice at the corresponding source time. WAV, SRT and text exports all
-use the same cut plan; subtitle timestamps are retimed to the edited recording.
-Cuts include up to 40ms of adjacent gaps and a 5ms fade at new audio boundaries.
+use the same cut plan. Subtitle timestamps follow the edited recording.
+Word cuts use adjustable padding and a 5ms fade at new audio boundaries.
 Word alignment is approximate, so preview cuts before exporting. Unconfirmed
 words remain visible and are never silently discarded by the editor.
 
-Editing and export run entirely in the browser after the existing inference
-service returns audio and word timestamps. There is no new model training or
-backend endpoint. The existing 30-second / 4 MiB upload limits apply. Edits are
-held in memory, survive switching site pages and result tabs, and are discarded
-when the result is deleted, replaced, expires after 15 minutes, or the page closes.
-Download files to retain them; saved editing sessions are not implemented.
+Editing and audio export run in the browser after the service returns audio and
+word timestamps. IndexedDB keeps the recording, downloaded tracks and committed
+edits. Reopen a recording under **Saved projects**. Download important work
+before clearing browser storage. See the [recording workspace](../docs/recording-workspace.md)
+for upload limits and video export.
 
 Run `node scripts/check-audio-editor.mjs` and `npm run build` to validate cut
 timelines, captions, history, timestamp normalization, seam fades and PCM export.
-Use a public example in the browser to check selection playback, range edits, track
-switching, undo/redo, downloads and narrow layouts. Local transcription uses the
-existing loopback service on port 5296 (`poc/README.md`).
+Run `npx playwright install chromium` once, then `npm run test:workspace` to
+exercise local imports, touch and keyboard editing, synchronized downloads and
+project recovery. The browser check supplies synthetic audio and intercepts API
+calls locally.
 
 ## Identity and assets
 

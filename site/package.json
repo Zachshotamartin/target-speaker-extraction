@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5295",
     "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1 --port 5295"
+    "preview": "vite preview --host 127.0.0.1 --port 5295",
+    "test:workspace": "node scripts/check-workspace-browser.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",
@@ -17,6 +18,7 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^6.0.5",
     "fake-indexeddb": "^6.2.5",
+    "playwright": "1.62.1",
     "vite": "^8.2.1"
   }
 }

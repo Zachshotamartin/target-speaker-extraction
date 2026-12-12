@@ -2,6 +2,16 @@
 // plan so removing speech cannot leave subtitles on the old recording clock.
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
+export async function decodeTrack(blob, result) {
+  const context = new OfflineAudioContext(1, 1, result.sample_rate || 16000);
+  const buffer = await context.decodeAudioData(await blob.arrayBuffer());
+  if (Math.abs(buffer.duration - result.duration) > .05) {
+    throw new Error('Audio and transcript durations do not match. Transcribe again before editing.');
+  }
+  return {sampleRate: buffer.sampleRate,
+    channels: Array.from({length: buffer.numberOfChannels}, (_, i) => buffer.getChannelData(i))};
+}
+
 export function transcriptWords(result) {
   const words = (result.segments || []).flatMap(segment =>
     (segment.words || []).map(word => ({...word, attribution: word.attribution || segment.attribution})));
